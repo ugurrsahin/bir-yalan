@@ -195,7 +195,7 @@ body.sarsil .layout{animation:sarsil .5s .7s}
     <aside>
       <div class="boardhead"><h3>Puan Tablosu</h3><small id="pcount"></small></div>
       <ol class="board" id="board"></ol>
-      <p class="kural">Yalanı bulan +2. Yazar, kandırdığı her kişi için +1.</p>
+      <p class="kural">Yalanı bulan +2. Yazar, kandırdığı her kişi için +1 (oy vermeyenler dahil).</p>
       <div class="kilit" id="kilitAlani"></div>
     </aside>
   </div>
@@ -216,7 +216,8 @@ body.sarsil .layout{animation:sarsil .5s .7s}
     <ol>
       <li>Herkes kendisi hakkında <b>üç şey</b> yazar: ikisi doğru, biri yalan. Yalanı <b>“Bu yalan”</b> ile işaretler. Yazmak için toplam süre var (varsayılan 3 dakika).</li>
       <li>Sonra sırayla her kişinin üç ifadesi karışık sırayla ekrana gelir. Diğerleri hangisinin yalan olduğunu seçer.</li>
-      <li><b>Yalanı bulan +2</b> puan alır. Yazan kişi <b>kandırdığı her kişi için +1</b> alır.</li>
+      <li><b>Yalanı bulan +2</b> puan alır. Yazan kişi <b>kandırdığı her kişi için +1</b> alır. Süre bitene kadar oy vermeyen de kandırılmış sayılır.</li>
+      <li>“Gönder”e basmayı unutsan da yalanı işaretlediysen yazdıkların süre bitince oyuna girer.</li>
       <li>Oda sahibi isterse 2-5 tur oynatabilir: her turda herkes yeni ifadeler yazar, puanlar birikir. Sonunda en çok puanı olan kazanır.</li>
     </ol>
     <button class="btn" onclick="yardim(false)">Anladım</button>
@@ -342,7 +343,7 @@ function createRoom(deneme){
     if(H) return;
     isHost = true; myId = peer.id;
     H = { code, phase:"lobby", adim:0, kilitli:false, banned:new Set(), ayar:{yazmaSn:180, tahminSn:30, turSayisi:1}, el:1,
-          players:{}, ifadeler:{}, istat:{}, order:[], idx:0, tur:null, deadline:0, gecis:null };
+          players:{}, ifadeler:{}, taslak:{}, istat:{}, order:[], idx:0, tur:null, deadline:0, gecis:null };
     H.players[myId] = { id:myId, name, score:0, online:true, host:true };
     setBusy(false);
     hostBroadcast(); oyunaGir();
@@ -367,7 +368,7 @@ function reddet(conn, neden){
 
 function idTasi(a, b){       // aynı isimle geri dönen oyuncunun kaydını yeni bağlantıya taşı
   const p = H.players[a]; delete H.players[a]; p.id = b; H.players[b] = p;
-  for(const k of ["ifadeler","istat"]) if(H[k][a]){ H[k][b] = H[k][a]; delete H[k][a]; }
+  for(const k of ["ifadeler","taslak","istat"]) if(H[k][a]){ H[k][b] = H[k][a]; delete H[k][a]; }
   H.order = H.order.map(x => x===a ? b : x);
   const t = H.tur;
   if(t){
@@ -416,10 +417,14 @@ function hostEylem(id, m){
   const p = H.players[id]; if(!p) return;
   if(m.t==="yaz" && H.phase==="yazma"){
     const list = Array.isArray(m.list) ? m.list.slice(0,3).map(x=>String(x??"").trim().replace(/\s+/g," ").slice(0,140)) : [];
-    const y = Number(m.yalan);
+    const y = (m.yalan===null || m.yalan===undefined || m.yalan==="") ? -1 : Number(m.yalan);
     if(list.length!==3 || list.some(x=>!x) || ![0,1,2].includes(y)) return;
     H.ifadeler[id] = { list, yalan:y };
     hostBroadcast(); kontrolEt();
+  } else if(m.t==="taslak" && H.phase==="yazma"){   // gönderilmemiş yazı: süre biterse tamsa oyuna girer
+    const list = Array.isArray(m.list) ? m.list.slice(0,3).map(x=>String(x??"").trim().replace(/\s+/g," ").slice(0,140)) : [];
+    const y = (m.yalan===null || m.yalan===undefined || m.yalan==="") ? -1 : Number(m.yalan);
+    H.taslak[id] = { list, yalan: [0,1,2].includes(y) ? y : null };
   } else if(m.t==="oy" && H.phase==="tahmin" && H.tur){
     const s = Number(m.sec);
     if(id===H.tur.yazar || ![0,1,2].includes(s)) return;
@@ -461,7 +466,7 @@ function baslat(){
   yazmaBaslat();
 }
 function yazmaBaslat(){        // her turun başında herkes yeni ifadeler yazar
-  H.ifadeler = {}; H.order = []; H.idx = 0; H.tur = null;
+  H.ifadeler = {}; H.taslak = {}; H.order = []; H.idx = 0; H.tur = null;
   asamaDegis(); H.phase = "yazma"; H.deadline = Date.now() + H.ayar.yazmaSn*1000;
   hostBroadcast();
 }
@@ -471,6 +476,14 @@ function yazmayiBitir(){
   tahminBaslat();
 }
 function tahminBaslat(){
+  for(const [id, t] of Object.entries(H.taslak || {})){
+    if(H.ifadeler[id] || !H.players[id]) continue;
+    if(t.list.length===3 && t.list.every(Boolean) && t.yalan!==null){
+      H.ifadeler[id] = { list:t.list, yalan:t.yalan };
+      const c = conns.get(id); if(c) c.send({t:"benim", list:t.list, yalan:t.yalan});
+    }
+  }
+  H.taslak = {};
   H.order = karistir(Object.keys(H.ifadeler).filter(id=>H.players[id]));
   H.idx = 0;
   turKur();
@@ -494,6 +507,8 @@ function acikla(){
     if(sec===t.yalan){ kaz[id] = 2; ist(id).bulan++; }
     else kandirilan++;
   }
+  t.vermeyen = Object.values(H.players).filter(p=>p.online && p.id!==t.yazar && !(p.id in t.oylar)).map(p=>p.id);
+  kandirilan += t.vermeyen.length;   // süre bitene kadar oy vermeyen de kandırılmış sayılır
   if(H.players[t.yazar]){ kaz[t.yazar] = kandirilan; ist(t.yazar).kandirdi += kandirilan; }
   for(const [id, k] of Object.entries(kaz)) H.players[id].score += k;
   t.kazanc = kaz;
@@ -543,7 +558,7 @@ function publicState(){
   if(H.tur && (H.phase==="tahmin" || H.phase==="reveal")){
     const t = H.tur;
     s.tur = { no:H.idx+1, toplam:H.order.length, yazar:t.yazar, yazarAd:t.yazarAd, secenekler:t.secenekler, oyVerenler:Object.keys(t.oylar) };
-    if(H.phase==="reveal"){ s.tur.yalan = t.yalan; s.tur.oylar = t.oylar; s.tur.kazanc = t.kazanc; }
+    if(H.phase==="reveal"){ s.tur.yalan = t.yalan; s.tur.oylar = t.oylar; s.tur.kazanc = t.kazanc; s.tur.vermeyen = t.vermeyen || []; }
   }
   if(H.phase==="final") s.istat = H.istat;
   return s;
@@ -619,10 +634,19 @@ function yalanSec(i){
   formDurum();
 }
 function formDegerleri(){ return [0,1,2].map(i=>String($("#if"+i).value||"").trim()); }
+let taslakZ = null, sonTaslak = "", sonTaslakObj = null;
+function taslakGonder(){
+  const me = ben(); if(!S || S.phase!=="yazma" || (me && me.yazdi)) return;
+  const m = {t:"taslak", list:formDegerleri(), yalan:seciliYalan};
+  sonTaslakObj = m;
+  const j = JSON.stringify(m); if(j===sonTaslak) return; sonTaslak = j;
+  eylem(m);
+}
 function formDurum(){
   const v = formDegerleri(), dolu = v.every(Boolean);
+  clearTimeout(taslakZ); taslakZ = setTimeout(taslakGonder, 700);
   $("#gonderBtn").disabled = !(dolu && seciliYalan!==null);
-  $("#formIpucu").textContent = !dolu ? "Üç ifadeyi de doldur." : seciliYalan===null ? "Hangisi yalan? “Bu yalan” ile işaretle." : "Hazır! Gönder.";
+  $("#formIpucu").textContent = !dolu ? "Üç ifadeyi de doldur." : seciliYalan===null ? "Hangisi yalan? “Bu yalan” ile işaretle." : "Hazır! Gönder. (Basmazsan süre bitince bu hâliyle gider.)";
 }
 function gonder(){
   const list = formDegerleri();
@@ -659,11 +683,16 @@ function applyState(){
   const faz = S.phase + ":" + S.adim;
   if(faz !== sonFaz){
     const once = sonFaz; sonFaz = faz;
-    if(S.phase==="yazma"){ if(!once.startsWith("yazma")){ benimYazim = null; seciliYalan = null; duzenliyor = false; } sesCal("basla"); }
-    else if(S.phase==="tahmin") sesCal("tur");
+    if(S.phase==="yazma"){ if(!once.startsWith("yazma")){ benimYazim = null; seciliYalan = null; duzenliyor = false; sonTaslak = ""; sonTaslakObj = null; } sesCal("basla"); }
+    else if(S.phase==="tahmin"){
+      sesCal("tur");
+      const t = sonTaslakObj;   // Gönder'e basılmadan süre bittiyse taslak oyuna girdi: kendi yalanını bil
+      if(!benimYazim && t && t.list.every(Boolean) && [0,1,2].includes(t.yalan)) benimYazim = { list:t.list, yalan:t.yalan };
+    }
     else if(S.phase==="reveal" && S.tur){
       if(S.tur.yazar===myId) sesCal((S.tur.kazanc[myId]||0) > 0 ? "dogru" : "yanlis");
       else if(myId in S.tur.oylar){ if(S.tur.oylar[myId]===S.tur.yalan) sesCal("dogru"); else bombaPatlat(); }
+      else if((S.tur.vermeyen||[]).includes(myId)) bombaPatlat();
     }
     else if(S.phase==="final") sesCal("bitti");
   }
@@ -702,6 +731,7 @@ function renderBoard(){
 function tick(){
   if(!S) return;
   const kalan = yerelBitis ? Math.max(0, yerelBitis - Date.now()) : 0;
+  if(S.phase==="yazma" && kalan>0 && kalan<2500 && $("#if0")) taslakGonder();
   document.querySelectorAll(".zaman").forEach(e=>{ e.textContent = sure(kalan); e.classList.toggle("az", kalan < 10000); });
 }
 setInterval(tick, 250);
@@ -767,7 +797,7 @@ function renderStage(){
       <ol class="kurallar">
         <li>Herkes kendisi hakkında 2 doğru, 1 yalan yazar.${S.ayar.turSayisi>1 ? ` Bu ${S.ayar.turSayisi} kez tekrarlanır, puanlar birikir.` : ""}</li>
         <li>Her turda birinin ifadeleri karışık gelir, diğerleri yalanı bulmaya çalışır.</li>
-        <li>Yalanı bulan +2, yazan kandırdığı her kişi için +1 alır.</li>
+        <li>Yalanı bulan +2, yazan kandırdığı her kişi için +1 alır. Oy vermeyen kandırılmış sayılır.</li>
       </ol>`;
     return;
   }
@@ -794,15 +824,17 @@ function renderStage(){
   if(S.phase==="reveal" && S.tur){
     const t = S.tur, oylar = t.oylar || {}, kaz = t.kazanc || {};
     const bulanlar = Object.keys(oylar).filter(id=>oylar[id]===t.yalan).length;
-    const kandirilan = Object.keys(oylar).length - bulanlar;
+    const vermeyen = t.vermeyen || [];
+    const kandirilan = Object.keys(oylar).length - bulanlar + vermeyen.length;
     let sonuc = "", sinif = "";
     if(t.yazar===myId){ sonuc = kandirilan ? `${kandirilan} kişiyi kandırdın! +${kandirilan}` : "Kimseyi kandıramadın 😅"; sinif = kandirilan ? "iyi" : "kotu"; }
     else if(myId in oylar){ const d = oylar[myId]===t.yalan; sonuc = d ? "Buldun! +2" : "Kandırıldın 🙈"; sinif = d ? "iyi" : "kotu"; }
-    else sonuc = "Bu turda oy vermedin.";
+    else if(vermeyen.includes(myId)){ sonuc = "Oy vermedin, kandırılmış sayıldın 🙈"; sinif = "kotu"; }
+    else sonuc = "Bu soruda oy vermedin.";
     const son = t.no >= t.toplam;
     st.innerHTML = `
       <div class="kartbas"><h1>${esc(t.yazarAd)}: cevap</h1><span class="chip">${elYazi()}Soru ${t.no}/${t.toplam}</span></div>
-      <p class="aciklama">${bulanlar} kişi buldu · ${kandirilan} kişi kandırıldı</p>
+      <p class="aciklama">${bulanlar} kişi buldu · ${kandirilan} kişi kandırıldı${vermeyen.length ? ` (${vermeyen.length} kişi oy vermedi)` : ""}</p>
       <div class="secenekler">
         ${t.secenekler.map((x,i)=>{
           const kim = Object.keys(oylar).filter(id=>oylar[id]===i);
@@ -812,6 +844,7 @@ function renderStage(){
           </div>`;
         }).join("")}
       </div>
+      ${vermeyen.length ? `<div class="oylar" style="margin-left:0;margin-top:12px"><b class="bekle" style="margin-right:4px">⏰ Oy vermeyen (kandırılmış sayıldı):</b>${vermeyen.map(id=>`<span class="${id===myId?"ben":""}">${esc(adBul(id))}</span>`).join("")}</div>` : ""}
       <div class="altbar">
         <span class="sonuc ${sinif}">${sonuc}</span>
         ${isHost ? `<button class="btn" onclick="sonraki()">${!son ? "Sonraki soru ▶" : S.el < S.ayar.turSayisi ? `${S.el+1}. tura geç ✍️` : "Sonuçlara geç ▶"}</button>` : `<span class="bekle">Oda sahibi devam ettirecek…</span>`}
