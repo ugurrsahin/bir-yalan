@@ -122,7 +122,7 @@ select{background:var(--row);color:var(--text);border:2px solid var(--ink);borde
 .kodkutu small{color:var(--muted);font-weight:800;display:block}
 .kod{font-size:38px;font-weight:800;letter-spacing:6px;line-height:1}
 .ayarlar{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:14px 0}
-.ayarlar label{font-weight:800;font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px}
+.ayarlar label{font-weight:800;font-size:12px;color:var(--muted);display:flex;flex-direction:column;justify-content:flex-end;gap:6px}
 .kurallar{margin:14px 0 0;padding-left:18px;color:#ddd3ef;font-size:13px;font-weight:600;line-height:1.6}
 
 /* final */
@@ -751,13 +751,13 @@ function renderStage(){
       </div>
       ${isHost ? `
         <div class="ayarlar">
-          <label>Tur sayısı (her turda herkes yeniden yazar)
+          <label>Tur sayısı
             <select onchange="ayarDegistir('turSayisi', this.value)">${[1,2,3,4,5].map(x=>`<option value="${x}" ${S.ayar.turSayisi===x?"selected":""}>${x} tur</option>`).join("")}</select>
           </label>
-          <label>Yazma süresi (herkes için toplam)
+          <label>Yazma süresi
             <select onchange="ayarDegistir('yazmaSn', this.value)">${[120,180,240,300].map(x=>`<option value="${x}" ${S.ayar.yazmaSn===x?"selected":""}>${x/60} dakika</option>`).join("")}</select>
           </label>
-          <label>Her soruda tahmin süresi
+          <label>Soru başına süre
             <select onchange="ayarDegistir('tahminSn', this.value)">${[20,30,45,60].map(x=>`<option value="${x}" ${S.ayar.tahminSn===x?"selected":""}>${x} saniye</option>`).join("")}</select>
           </label>
         </div>
